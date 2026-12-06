@@ -1,5 +1,8 @@
 # Jira Sprint Copilot
 
+[![CI](https://github.com/zibranxo/jira-sprint-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/zibranxo/jira-sprint-copilot/actions/workflows/ci.yml)
+[![Release](https://github.com/zibranxo/jira-sprint-copilot/actions/workflows/release.yml/badge.svg)](https://github.com/zibranxo/jira-sprint-copilot/actions/workflows/release.yml)
+
 Jira Sprint Copilot is an autonomous AI sprint orchestrator and workload intelligence engine for Atlassian Jira. Designed for engineering managers, tech leads, and agile teams, it continuously analyzes sprint health, triages queues, balances team workloads, and surfaces delivery risks—while enforcing strict human-in-the-loop approval gates for all issue assignments and board modifications.
 
 ---
@@ -48,7 +51,12 @@ flowchart TD
 
 ```text
 jira-sprint-copilot/
+├── .github/
+│   └── workflows/
+│       ├── ci.yml                 # Cross-platform CI checks (Linux & Windows)
+│       └── release.yml            # Tag-triggered GitHub Release & wheel/sdist publisher
 ├── README.md                      # Comprehensive user & developer guide
+├── CHANGELOG.md                   # Version history and release notes
 ├── LICENSE                        # MIT license
 ├── SKILL.md                       # Agent skill definition, modes, rules, & guardrails
 ├── copilot.py                     # Universal cross-platform CLI & package entrypoint
@@ -56,6 +64,7 @@ jira-sprint-copilot/
 ├── MANIFEST.in                    # Source distribution asset manifest
 ├── requirements.txt               # Python package dependencies
 ├── .env.example                   # Environment variables template
+├── .gitattributes                 # Cross-platform line-ending rules (.sh LF / .ps1 CRLF)
 ├── .gitignore                     # Git ignore rules for configs, logs, and venvs
 ├── agents/
 │   └── openai.yaml                # Agent manifest & MCP tool dependency declaration
@@ -221,7 +230,11 @@ pipx install git+https://github.com/zibranxo/jira-sprint-copilot.git
 # Option B: Install locally in editable or standard mode
 pip install .
 
-# Option C: Source-only dependency install
+# Option C: Install a prebuilt .whl or .tar.gz from GitHub Releases
+# Download from https://github.com/zibranxo/jira-sprint-copilot/releases
+pipx install ./jira_sprint_copilot-2.2.0-py3-none-any.whl
+
+# Option D: Source-only dependency install
 pip install -r requirements.txt
 ```
 
