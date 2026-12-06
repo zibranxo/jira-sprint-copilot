@@ -14,12 +14,44 @@ import sys
 import tempfile
 import yaml
 
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _resolve_bundle_dir():
+    candidates = [SOURCE_DIR]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(meipass)
+    candidates.extend([
+        os.path.join(sys.prefix, "share", "jira-sprint-copilot"),
+        os.path.join(sys.base_prefix, "share", "jira-sprint-copilot"),
+        os.path.expanduser("~/.local/share/jira-sprint-copilot"),
+    ])
+    for candidate in candidates:
+        if (
+            candidate
+            and os.path.isfile(os.path.join(candidate, "SKILL.md"))
+            and os.path.isdir(os.path.join(candidate, "prompts"))
+        ):
+            return candidate
+    return SOURCE_DIR
+
+
+ROOT_DIR = _resolve_bundle_dir()
+IS_PACKAGED = not os.path.isfile(os.path.join(SOURCE_DIR, "SKILL.md"))
 CONFIG_DIR = os.path.join(ROOT_DIR, "config")
 DOCS_DIR = os.path.join(ROOT_DIR, "docs")
 PROMPTS_DIR = os.path.join(ROOT_DIR, "prompts")
 SCRIPTS_DIR = os.path.join(ROOT_DIR, "scripts")
 OUTPUT_DIR = os.path.join(SCRIPTS_DIR, "output")
+__version__ = "2.2.0"
+
+
+def get_output_dir():
+    default_repo_output = os.path.join(SCRIPTS_DIR, "output")
+    if OUTPUT_DIR != default_repo_output or not IS_PACKAGED:
+        return OUTPUT_DIR
+    return os.path.join(os.getcwd(), ".jira-sprint-copilot", "output")
 
 MODE_ALIASES = {
     "shape": "shape-sprint",
@@ -88,9 +120,15 @@ def resolve_team_map(custom_path=None):
         if os.path.isfile(custom_path):
             return custom_path
         raise FileNotFoundError(f"Specified team map file not found: {custom_path}")
-    local_path = os.path.join(CONFIG_DIR, "team-map.local.yaml")
-    if os.path.isfile(local_path):
-        return local_path
+    cwd = os.getcwd()
+    local_candidates = [
+        os.path.join(cwd, "config", "team-map.local.yaml"),
+        os.path.join(cwd, "team-map.local.yaml"),
+        os.path.join(CONFIG_DIR, "team-map.local.yaml"),
+    ]
+    for candidate in local_candidates:
+        if os.path.isfile(candidate):
+            return candidate
     example_path = os.path.join(CONFIG_DIR, "team-map.example.yaml")
     if os.path.isfile(example_path):
         return example_path
@@ -171,17 +209,30 @@ def run_validation():
     errors = []
     
     # 1. Team maps
-    map_files = [
+    cwd = os.getcwd()
+    map_files = []
+    for candidate in (
+        os.path.join(cwd, "config", "team-map.local.yaml"),
+        os.path.join(cwd, "team-map.local.yaml"),
         os.path.join(CONFIG_DIR, "team-map.local.yaml"),
-        os.path.join(CONFIG_DIR, "team-map.example.yaml")
-    ]
+        os.path.join(CONFIG_DIR, "team-map.example.yaml"),
+    ):
+        norm = os.path.abspath(candidate)
+        if norm not in map_files:
+            map_files.append(norm)
     found_any = False
     for mf in map_files:
         if os.path.isfile(mf):
             found_any = True
             ok, msg = validate_team_map_file(mf)
             if ok:
-                print(f"  [PASS] {os.path.relpath(mf, ROOT_DIR)} schema valid")
+                try:
+                    label = os.path.relpath(mf, ROOT_DIR)
+                    if label.startswith(".."):
+                        label = mf
+                except ValueError:
+                    label = mf
+                print(f"  [PASS] {label} schema valid")
             else:
                 errors.append(f"{mf}: {msg}")
     if not found_any:
@@ -329,11 +380,12 @@ def assemble_prompt(mode, args, team_map_path):
             team_map_content = f.read()
 
     previous_snapshot = ""
+    out_dir = get_output_dir()
     if mode == "progress-pulse":
-        if os.path.isdir(OUTPUT_DIR):
+        if os.path.isdir(out_dir):
             pulses = sorted([
-                os.path.join(OUTPUT_DIR, x)
-                for x in os.listdir(OUTPUT_DIR)
+                os.path.join(out_dir, x)
+                for x in os.listdir(out_dir)
                 if x.startswith("progress-pulse-") and x.endswith(".md")
             ])
             for candidate in reversed(pulses):
@@ -449,13 +501,14 @@ def resolve_audit_log_path(team_map_path):
     if isinstance(configured, str) and configured.strip():
         candidate = configured.strip()
         if not os.path.isabs(candidate):
-            candidate = os.path.join(ROOT_DIR, candidate)
+            base_dir = os.getcwd() if IS_PACKAGED else ROOT_DIR
+            candidate = os.path.join(base_dir, candidate)
         return os.path.abspath(candidate)
-    return os.path.join(OUTPUT_DIR, "approvals.log")
+    return os.path.join(get_output_dir(), "approvals.log")
 
 
 def log_approval(mode, approved_by, issue_keys, sprint_id, note, output_file, status, audit_log_path=None):
-    log_file = audit_log_path or os.path.join(OUTPUT_DIR, "approvals.log")
+    log_file = audit_log_path or os.path.join(get_output_dir(), "approvals.log")
     os.makedirs(os.path.dirname(os.path.abspath(log_file)), exist_ok=True)
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     entry = f"{timestamp}\tstatus={status}\tmode={mode}\tapproved_by={approved_by}"
@@ -503,11 +556,12 @@ def execute_mode(mode, args):
             return 1
 
     # 3. Resolve output path
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    out_dir = get_output_dir()
+    os.makedirs(out_dir, exist_ok=True)
     output_file = args.output_file
     if not output_file:
         timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        output_file = os.path.join(OUTPUT_DIR, f"{mode}-{timestamp}.md")
+        output_file = os.path.join(out_dir, f"{mode}-{timestamp}.md")
     else:
         os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
 
@@ -598,7 +652,7 @@ def execute_mode(mode, args):
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="copilot",
+        prog="jira-sprint-copilot",
         description="Jira Sprint Copilot - Autonomous Agile Sprint Coordination and Intelligence CLI",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
@@ -654,7 +708,13 @@ Examples:
         action="store_true",
         help="Compile prompt to output file without invoking codex CLI",
     )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
 
+    load_dotenv_file(os.path.join(os.getcwd(), ".env"))
     load_dotenv_file(os.path.join(ROOT_DIR, ".env"))
     args = parser.parse_args()
     raw_mode = (args.explicit_mode or args.mode).strip().lower()
