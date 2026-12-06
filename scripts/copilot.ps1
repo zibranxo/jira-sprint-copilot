@@ -22,7 +22,13 @@ $PythonCli = Join-Path $RootDir "copilot.py"
 
 # Locate Python interpreter
 $PythonBin = $null
-if (Get-Command "python" -ErrorAction SilentlyContinue) {
+$LocalVenvPython = Join-Path $RootDir ".venv\Scripts\python.exe"
+$AltVenvPython = Join-Path $RootDir "venv\Scripts\python.exe"
+if (Test-Path $LocalVenvPython) {
+    $PythonBin = $LocalVenvPython
+} elseif (Test-Path $AltVenvPython) {
+    $PythonBin = $AltVenvPython
+} elseif (Get-Command "python" -ErrorAction SilentlyContinue) {
     $PythonBin = "python"
 } elseif (Get-Command "py" -ErrorAction SilentlyContinue) {
     $PythonBin = "py"
