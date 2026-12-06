@@ -72,6 +72,8 @@ jira-sprint-copilot/
 │   ├── suggest-owner.md           # Candidate assignee recommendation prompt
 │   ├── surface-risk.md            # Delivery risk analysis prompt
 │   └── triage-queue.md            # Backlog queue classification prompt
+├── tests/
+│   └── test_copilot.py            # Unit tests for CLI, gates, and config resolution
 └── scripts/
     ├── copilot.ps1                # Native Windows PowerShell runner
     ├── copilot.sh                 # Unix / Linux / macOS Bash runner
@@ -193,10 +195,11 @@ Candidate assignees are evaluated against weighted scoring criteria defined in `
 - **Atlassian Jira MCP Server** (`mcp-atlassian`) running in your agent/assistant framework.
 - **Codex CLI** or compatible AI agent execution environment.
 
-### 2. Configure Team Map & Capacity
+### 2. Configure Team Map & Environment
 ```bash
-# Copy template to active local configuration
+# Copy templates to active local configuration
 cp config/team-map.example.yaml config/team-map.local.yaml
+cp .env.example .env
 ```
 
 Edit `config/team-map.local.yaml` with your team's details:
@@ -205,12 +208,15 @@ Edit `config/team-map.local.yaml` with your team's details:
 - `approval.assigning_authorities`: Names and email addresses authorized to pass `--approved-by`.
 - `team`: Engineers, primary components, technical skills, point capacity, and WIP limits.
 
+Optionally configure `DEFAULT_BOARD_ID`, `DEFAULT_PROJECT_KEY`, and `CODEX_MODEL` in `.env` (CLI flags take precedence over `.env` and `team-map` defaults).
+
 ### 3. Install Dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
 ### 4. Link Skill to Agent Environment
+Creates a symlink to `$CODEX_HOME/skills/jira-sprint-copilot` (or `~/.codex/skills/jira-sprint-copilot`), falling back to an NTFS directory junction on Windows when symlink privileges are unavailable:
 ```bash
 # Via Python CLI:
 python copilot.py install
@@ -219,8 +225,8 @@ python copilot.py install
 ./scripts/install-skill.sh
 ```
 
-### 5. Validate Configuration
-Ensure all YAML schemas, keys, and skill definitions pass structural validation:
+### 5. Validate & Test
+Ensure all YAML schemas, keys, skill definitions, and unit tests pass:
 ```bash
 # Via Python CLI:
 python copilot.py validate
@@ -230,13 +236,16 @@ python copilot.py validate
 
 # Or via Bash wrapper:
 ./scripts/validate-skill.sh
+
+# Run unit tests:
+python -m unittest discover -s tests -v
 ```
 
 ---
 
 ## Command Reference & Usage Examples
 
-You can run commands using either `python copilot.py <mode>`, PowerShell `.\scripts\copilot.ps1 <mode>`, or Unix shell `./scripts/copilot.sh <mode>`.
+You can run commands using either `python copilot.py <mode>`, PowerShell `.\scripts\copilot.ps1 <mode>`, or Unix shell `./scripts/copilot.sh <mode>`. Pass `--compile-only` to generate the assembled prompt artifact without invoking `codex`.
 
 ### Backlog Queue Triage
 Classify unassigned or raw backlog items and identify missing acceptance criteria:
