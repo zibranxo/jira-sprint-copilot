@@ -1,5 +1,5 @@
 # Team Configuration Map for Jira Sprint Copilot
-# Copy this template to references/team-map.local.yaml and customize for your organization.
+# Copy this template to config/team-map.local.yaml and customize for your organization.
 
 board:
   id: "1001"
@@ -40,7 +40,7 @@ approval:
       scope:
         - "ENG"
         - "CORE"
-  audit_log: "automation/output/approvals.log"
+  audit_log: "scripts/output/approvals.log"
 
 team:
   - name: "Alex Rivera"

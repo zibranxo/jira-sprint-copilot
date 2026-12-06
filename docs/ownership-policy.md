@@ -96,7 +96,7 @@ All mutations that alter ticket ownership in Jira must pass through a strict ver
 1. **Dry-Run by Default**: Unless `--apply` is explicitly passed, every run produces recommendations only.
 2. **Authorized Sign-off**: Any mutation modifying assignees requires `--approved-by` matching an entry in `approval.assigning_authorities`.
 3. **Hard Blocker Guard**: Even with approval flags present, low-confidence assignments or items with hard blockers remain un-applied unless the approver explicitly specifies both the target ticket and owner.
-4. **Audit Trail**: Every applied change generates a machine-readable entry in `automation/output/approvals.log`.
+4. **Audit Trail**: Every applied change generates a machine-readable entry in `scripts/output/approvals.log`.
 
 ---
 
