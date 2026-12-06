@@ -204,6 +204,25 @@ team:
                 self.assertEqual(copilot.execute_mode(mode, args), 0, f"Mode {mode} failed")
                 self.assertTrue(os.path.isfile(out_file))
 
+    def test_packaged_output_dir_and_cwd_team_map_resolution(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            local_map = os.path.join(tmpdir, "team-map.local.yaml")
+            with open(local_map, "w", encoding="utf-8") as f:
+                f.write("board:\n  id: '1'\napproval:\n  assigning_authorities: []\nteam:\n  - name: A\n    jira_assignee: a@x.com\n")
+
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                resolved = copilot.resolve_team_map()
+                self.assertEqual(os.path.abspath(resolved), os.path.abspath(local_map))
+                with mock.patch.object(copilot, "IS_PACKAGED", True):
+                    self.assertEqual(
+                        os.path.abspath(copilot.get_output_dir()),
+                        os.path.abspath(os.path.join(tmpdir, ".jira-sprint-copilot", "output")),
+                    )
+            finally:
+                os.chdir(orig_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()
