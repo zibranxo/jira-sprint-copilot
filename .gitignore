@@ -19,10 +19,13 @@ output/*.log
 !scripts/output/.gitkeep
 !automation/output/.gitkeep
 
-# Python virtual environments & bytecode
+# Python virtual environments, packaging & bytecode
 __pycache__/
 *.py[cod]
 *$py.class
+build/
+dist/
+*.egg-info/
 .venv/
 .venv*/
 venv/

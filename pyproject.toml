@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jira-sprint-copilot"
+version = "2.2.0"
+description = "Autonomous Jira sprint orchestrator and workload intelligence CLI with human-in-the-loop approval gates"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [
+    { name = "Arnav Sagar", email = "thearnav001@gmail.com" },
+]
+keywords = ["jira", "agile", "sprint", "copilot", "mcp", "codex", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Bug Tracking",
+]
+dependencies = [
+    "pyyaml>=6.0.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/zibranxo/jira-sprint-copilot"
+Repository = "https://github.com/zibranxo/jira-sprint-copilot"
+Issues = "https://github.com/zibranxo/jira-sprint-copilot/issues"
+
+[project.scripts]
+jira-sprint-copilot = "copilot:main"
+
+[tool.setuptools]
+py-modules = ["copilot"]
+
+[tool.setuptools.data-files]
+"share/jira-sprint-copilot" = ["SKILL.md"]
+"share/jira-sprint-copilot/agents" = ["agents/openai.yaml"]
+"share/jira-sprint-copilot/config" = ["config/team-map.example.yaml", "config/cron.example"]
+"share/jira-sprint-copilot/docs" = ["docs/jira-query-guide.md", "docs/ownership-policy.md"]
+"share/jira-sprint-copilot/prompts" = [
+    "prompts/balance-load.md",
+    "prompts/inspect-sprint.md",
+    "prompts/progress-pulse.md",
+    "prompts/retro-notes.md",
+    "prompts/shape-sprint.md",
+    "prompts/standup-brief.md",
+    "prompts/suggest-owner.md",
+    "prompts/surface-risk.md",
+    "prompts/triage-queue.md",
+]
