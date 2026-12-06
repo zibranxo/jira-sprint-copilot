@@ -49,8 +49,11 @@ flowchart TD
 ```text
 jira-sprint-copilot/
 ├── README.md                      # Comprehensive user & developer guide
+├── LICENSE                        # MIT license
 ├── SKILL.md                       # Agent skill definition, modes, rules, & guardrails
-├── copilot.py                     # Universal cross-platform CLI runner
+├── copilot.py                     # Universal cross-platform CLI & package entrypoint
+├── pyproject.toml                 # Python packaging & pipx console script config
+├── MANIFEST.in                    # Source distribution asset manifest
 ├── requirements.txt               # Python package dependencies
 ├── .env.example                   # Environment variables template
 ├── .gitignore                     # Git ignore rules for configs, logs, and venvs
@@ -210,10 +213,19 @@ Edit `config/team-map.local.yaml` with your team's details:
 
 Optionally configure `DEFAULT_BOARD_ID`, `DEFAULT_PROJECT_KEY`, and `CODEX_MODEL` in `.env` (CLI flags take precedence over `.env` and `team-map` defaults).
 
-### 3. Install Dependencies
+### 3. Install Globally (pipx / pip) or From Source
 ```bash
+# Option A: Install globally from GitHub with pipx (recommended, works from any directory)
+pipx install git+https://github.com/zibranxo/jira-sprint-copilot.git
+
+# Option B: Install locally in editable or standard mode
+pip install .
+
+# Option C: Source-only dependency install
 pip install -r requirements.txt
 ```
+
+When installed globally via `pipx` or `pip`, run `jira-sprint-copilot <mode>` from any working directory (reading `.env` and `team-map.local.yaml` or `config/team-map.local.yaml` from your current directory, and saving outputs to `.jira-sprint-copilot/output/`).
 
 ### 4. Link Skill to Agent Environment
 Creates a symlink to `$CODEX_HOME/skills/jira-sprint-copilot` (or `~/.codex/skills/jira-sprint-copilot`), falling back to an NTFS directory junction on Windows when symlink privileges are unavailable:
@@ -245,7 +257,7 @@ python -m unittest discover -s tests -v
 
 ## Command Reference & Usage Examples
 
-You can run commands using either `python copilot.py <mode>`, PowerShell `.\scripts\copilot.ps1 <mode>`, or Unix shell `./scripts/copilot.sh <mode>`. Pass `--compile-only` to generate the assembled prompt artifact without invoking `codex`.
+You can run commands using `jira-sprint-copilot <mode>` (when installed via `pipx`/`pip`), `python copilot.py <mode>`, PowerShell `.\scripts\copilot.ps1 <mode>`, or Unix shell `./scripts/copilot.sh <mode>`. Pass `--compile-only` to generate the assembled prompt artifact without invoking `codex`.
 
 ### Backlog Queue Triage
 Classify unassigned or raw backlog items and identify missing acceptance criteria:
