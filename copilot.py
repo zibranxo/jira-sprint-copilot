@@ -8,6 +8,7 @@ import argparse
 import datetime
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -53,14 +54,40 @@ ASSIGNEE_CHANGE_CAPABLE_MODES = {
     "triage-queue",
     "suggest-owner",
     "balance-load",
-    "inspect-sprint",
-    "surface-risk",
 }
+
+PROMPT_PREAMBLE_MARKER = "Operate as jira-sprint-copilot automation."
+
+
+def load_dotenv_file(env_path):
+    """Load simple KEY=VALUE pairs from a .env file without overriding existing env vars."""
+    if not os.path.isfile(env_path):
+        return
+    with open(env_path, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if not key:
+                continue
+            if len(val) >= 2 and ((val[0] == val[-1] == '"') or (val[0] == val[-1] == "'")):
+                val = val[1:-1]
+            if val:
+                os.environ.setdefault(key, val)
 
 
 def resolve_team_map(custom_path=None):
-    if custom_path and os.path.isfile(custom_path):
-        return custom_path
+    if custom_path:
+        if os.path.isfile(custom_path):
+            return custom_path
+        raise FileNotFoundError(f"Specified team map file not found: {custom_path}")
     local_path = os.path.join(CONFIG_DIR, "team-map.local.yaml")
     if os.path.isfile(local_path):
         return local_path
@@ -68,6 +95,14 @@ def resolve_team_map(custom_path=None):
     if os.path.isfile(example_path):
         return example_path
     return None
+
+
+def load_team_map_data(team_map_path):
+    if not team_map_path or not os.path.isfile(team_map_path):
+        return {}
+    with open(team_map_path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    return data if isinstance(data, dict) else {}
 
 
 def validate_team_map_file(team_map_path):
@@ -82,6 +117,26 @@ def validate_team_map_file(team_map_path):
         for key in required:
             if key not in data:
                 return False, f"Missing required top-level key: '{key}'"
+        if not isinstance(data["board"], dict):
+            return False, "'board' must be a YAML dictionary."
+        if "project_keys" in data["board"] and not isinstance(data["board"]["project_keys"], list):
+            return False, "'board.project_keys' must be a list."
+        if not isinstance(data["team"], list) or not data["team"]:
+            return False, "'team' must be a non-empty list."
+        for idx, member in enumerate(data["team"]):
+            if not isinstance(member, dict):
+                return False, f"'team[{idx}]' must be a YAML dictionary."
+            if not member.get("name") or not member.get("jira_assignee"):
+                return False, f"'team[{idx}]' must define 'name' and 'jira_assignee'."
+        if not isinstance(data["approval"], dict):
+            return False, "'approval' must be a YAML dictionary."
+        authorities = data["approval"].get("assigning_authorities")
+        if authorities is not None:
+            if not isinstance(authorities, list):
+                return False, "'approval.assigning_authorities' must be a list."
+            for idx, auth in enumerate(authorities):
+                if not isinstance(auth, dict):
+                    return False, f"'approval.assigning_authorities[{idx}]' must be a YAML dictionary."
         return True, "Valid"
     except Exception as e:
         return False, f"YAML parsing error: {e}"
@@ -138,19 +193,52 @@ def run_validation():
         with open(skill_path, "r", encoding="utf-8") as f:
             content = f.read()
         if content.startswith("---"):
-            print("  [PASS] SKILL.md frontmatter header present")
+            parts = content.split("---", 2)
+            if len(parts) >= 3:
+                try:
+                    fm = yaml.safe_load(parts[1])
+                    if isinstance(fm, dict) and fm.get("name") and fm.get("description"):
+                        print("  [PASS] SKILL.md frontmatter valid")
+                    else:
+                        errors.append("SKILL.md frontmatter must define 'name' and 'description'")
+                except Exception as e:
+                    errors.append(f"SKILL.md frontmatter YAML error: {e}")
+            else:
+                errors.append("SKILL.md missing closing frontmatter delimiter ('---')")
         else:
             errors.append("SKILL.md missing frontmatter header ('---')")
     else:
         errors.append("SKILL.md not found in project root")
 
     # 3. Prompts check
-    for mode in set(MODE_ALIASES.values()):
+    for mode in sorted(set(MODE_ALIASES.values())):
         p_path = os.path.join(PROMPTS_DIR, f"{mode}.md")
         if os.path.isfile(p_path):
             print(f"  [PASS] prompt template: {mode}.md")
         else:
             errors.append(f"Missing prompt template: prompts/{mode}.md")
+
+    # 4. Supporting docs and agent manifest
+    for doc_name in ("jira-query-guide.md", "ownership-policy.md"):
+        doc_path = os.path.join(DOCS_DIR, doc_name)
+        if os.path.isfile(doc_path):
+            print(f"  [PASS] documentation: docs/{doc_name}")
+        else:
+            errors.append(f"Missing documentation file: docs/{doc_name}")
+
+    manifest_path = os.path.join(ROOT_DIR, "agents", "openai.yaml")
+    if os.path.isfile(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                manifest = yaml.safe_load(f)
+            if isinstance(manifest, dict) and "interface" in manifest:
+                print("  [PASS] agents/openai.yaml valid")
+            else:
+                errors.append("agents/openai.yaml must be a YAML dictionary with 'interface'")
+        except Exception as e:
+            errors.append(f"agents/openai.yaml YAML error: {e}")
+    else:
+        errors.append("Missing agent manifest: agents/openai.yaml")
 
     if errors:
         print("\nValidation failed with errors:")
@@ -160,6 +248,16 @@ def run_validation():
     else:
         print("\nAll configuration and template checks passed successfully.")
         return 0
+
+
+def _is_windows_reparse_point(path):
+    if os.name != "nt" or not os.path.lexists(path):
+        return False
+    try:
+        attrs = os.stat(path, follow_symlinks=False).st_file_attributes
+        return bool(attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except OSError:
+        return False
 
 
 def run_install():
@@ -172,6 +270,8 @@ def run_install():
 
     if os.path.islink(target_link) or os.path.isfile(target_link):
         os.remove(target_link)
+    elif _is_windows_reparse_point(target_link):
+        os.rmdir(target_link)
     elif os.path.isdir(target_link):
         print(f"Error: Refusing to replace existing non-symlink directory: {target_link}", file=sys.stderr)
         return 1
@@ -181,7 +281,19 @@ def run_install():
         print(f"Successfully linked skill:\n  {target_link} -> {ROOT_DIR}")
         return 0
     except OSError as e:
-        print(f"Failed to create symlink (run as administrator on Windows or enable Developer Mode): {e}", file=sys.stderr)
+        if os.name == "nt":
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", target_link, ROOT_DIR],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0:
+                print(f"Successfully linked skill via NTFS junction:\n  {target_link} -> {ROOT_DIR}")
+                return 0
+            detail = (res.stderr or res.stdout or str(e)).strip()
+            print(f"Failed to create symlink or directory junction: {detail}", file=sys.stderr)
+            return 1
+        print(f"Failed to create symlink: {e}", file=sys.stderr)
         return 1
 
 
@@ -224,12 +336,42 @@ def assemble_prompt(mode, args, team_map_path):
                 for x in os.listdir(OUTPUT_DIR)
                 if x.startswith("progress-pulse-") and x.endswith(".md")
             ])
-            if pulses:
-                with open(pulses[-1], "r", encoding="utf-8") as f:
-                    previous_snapshot = f.read()
+            for candidate in reversed(pulses):
+                with open(candidate, "r", encoding="utf-8") as f:
+                    content = f.read()
+                if not content.lstrip().startswith(PROMPT_PREAMBLE_MARKER):
+                    previous_snapshot = content
+                    break
+
+    team_map_data = load_team_map_data(team_map_path)
+    board_cfg = team_map_data.get("board") if isinstance(team_map_data.get("board"), dict) else {}
+
+    effective_board_id = args.board_id or os.environ.get("DEFAULT_BOARD_ID") or (
+        str(board_cfg["id"]) if board_cfg.get("id") is not None else None
+    )
+
+    project_keys_list = []
+    for raw_val in (args.project_key, args.project_keys):
+        if raw_val:
+            for item in raw_val.split(","):
+                cleaned = item.strip()
+                if cleaned and cleaned not in project_keys_list:
+                    project_keys_list.append(cleaned)
+    if not project_keys_list:
+        env_project = os.environ.get("DEFAULT_PROJECT_KEY", "").strip()
+        if env_project:
+            for item in env_project.split(","):
+                cleaned = item.strip()
+                if cleaned and cleaned not in project_keys_list:
+                    project_keys_list.append(cleaned)
+        elif isinstance(board_cfg.get("project_keys"), list):
+            for item in board_cfg["project_keys"]:
+                cleaned = str(item).strip()
+                if cleaned and cleaned not in project_keys_list:
+                    project_keys_list.append(cleaned)
 
     lines = []
-    lines.append("Operate as jira-sprint-copilot automation.")
+    lines.append(PROMPT_PREAMBLE_MARKER)
     lines.append(f"Mode: {mode}")
     lines.append(f"Mutation mode: {'apply' if args.apply else 'dry-run'}")
     if args.approved_by:
@@ -242,12 +384,10 @@ def assemble_prompt(mode, args, team_map_path):
     lines.append("\nExecution context:")
     workdir = args.workdir or os.getcwd()
     lines.append(f"- workdir: {workdir}")
-    if args.board_id:
-        lines.append(f"- board_id: {args.board_id}")
-    if args.project_key:
-        lines.append(f"- project_keys: {args.project_key}")
-    elif args.project_keys:
-        lines.append(f"- project_keys: {args.project_keys}")
+    if effective_board_id:
+        lines.append(f"- board_id: {effective_board_id}")
+    if project_keys_list:
+        lines.append(f"- project_keys: {','.join(project_keys_list)}")
     if args.sprint_id:
         lines.append(f"- sprint_id: {args.sprint_id}")
     if args.sprint_name:
@@ -303,10 +443,21 @@ def assemble_prompt(mode, args, team_map_path):
     return "\n".join(lines)
 
 
-def log_approval(mode, approved_by, issue_keys, sprint_id, note, output_file, status):
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    log_file = os.path.join(OUTPUT_DIR, "approvals.log")
-    timestamp = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+def resolve_audit_log_path(team_map_path):
+    data = load_team_map_data(team_map_path)
+    configured = (data.get("approval") or {}).get("audit_log")
+    if isinstance(configured, str) and configured.strip():
+        candidate = configured.strip()
+        if not os.path.isabs(candidate):
+            candidate = os.path.join(ROOT_DIR, candidate)
+        return os.path.abspath(candidate)
+    return os.path.join(OUTPUT_DIR, "approvals.log")
+
+
+def log_approval(mode, approved_by, issue_keys, sprint_id, note, output_file, status, audit_log_path=None):
+    log_file = audit_log_path or os.path.join(OUTPUT_DIR, "approvals.log")
+    os.makedirs(os.path.dirname(os.path.abspath(log_file)), exist_ok=True)
+    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     entry = f"{timestamp}\tstatus={status}\tmode={mode}\tapproved_by={approved_by}"
     if issue_keys:
         entry += f"\tissue_keys={issue_keys}"
@@ -320,7 +471,17 @@ def log_approval(mode, approved_by, issue_keys, sprint_id, note, output_file, st
 
 
 def execute_mode(mode, args):
-    team_map_path = resolve_team_map(args.team_map)
+    try:
+        team_map_path = resolve_team_map(args.team_map)
+    except FileNotFoundError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+
+    if team_map_path:
+        ok, msg = validate_team_map_file(team_map_path)
+        if not ok:
+            print(f"Error: Invalid team map ({team_map_path}): {msg}", file=sys.stderr)
+            return 1
 
     # 1. Check mutation capability
     if args.apply and mode not in MUTATION_CAPABLE_MODES:
@@ -329,7 +490,7 @@ def execute_mode(mode, args):
 
     # 2. Check assignee change capability & approval authority
     if args.apply and mode in ASSIGNEE_CHANGE_CAPABLE_MODES:
-        if not args.approved_by:
+        if not args.approved_by or not args.approved_by.strip():
             print(
                 f"Error: Apply run for mode '{mode}' can mutate assignees and requires --approved-by.\n"
                 "Run without --apply first to generate PENDING APPROVAL recommendations.",
@@ -345,8 +506,10 @@ def execute_mode(mode, args):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     output_file = args.output_file
     if not output_file:
-        timestamp = datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         output_file = os.path.join(OUTPUT_DIR, f"{mode}-{timestamp}.md")
+    else:
+        os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
 
     # 4. Assemble prompt
     try:
@@ -355,13 +518,23 @@ def execute_mode(mode, args):
         print(f"Error assembling prompt: {e}", file=sys.stderr)
         return 1
 
-    # 5. Log start of approval if applying
-    if args.apply and args.approved_by:
-        log_approval(mode, args.approved_by, args.issue_keys, args.sprint_id, args.approval_note, output_file, "started")
-
-    # 6. Check for codex executable
-    codex_bin = shutil.which("codex")
+    # 5. Check for codex executable (unless --compile-only)
+    codex_bin = None if args.compile_only else shutil.which("codex")
     if codex_bin:
+        audit_log_path = resolve_audit_log_path(team_map_path)
+        if args.apply and args.approved_by:
+            log_approval(
+                mode,
+                args.approved_by,
+                args.issue_keys,
+                args.sprint_id,
+                args.approval_note,
+                output_file,
+                "started",
+                audit_log_path=audit_log_path,
+            )
+
+        model = args.model or os.environ.get("CODEX_MODEL", "").strip() or None
         cmd = [
             codex_bin,
             "exec",
@@ -373,8 +546,8 @@ def execute_mode(mode, args):
             "--output-last-message",
             output_file,
         ]
-        if args.model:
-            cmd.extend(["--model", args.model])
+        if model:
+            cmd.extend(["--model", model])
 
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
             tf.write(assembled_prompt)
@@ -388,19 +561,34 @@ def execute_mode(mode, args):
             if os.path.exists(temp_prompt_path):
                 os.remove(temp_prompt_path)
 
-        if args.apply and args.approved_by and return_code == 0:
-            log_approval(mode, args.approved_by, args.issue_keys, args.sprint_id, args.approval_note, output_file, "completed")
+        if args.apply and args.approved_by:
+            final_status = "completed" if return_code == 0 else f"failed(exit={return_code})"
+            log_approval(
+                mode,
+                args.approved_by,
+                args.issue_keys,
+                args.sprint_id,
+                args.approval_note,
+                output_file,
+                final_status,
+                audit_log_path=audit_log_path,
+            )
 
         if os.path.isfile(output_file):
             print(f"\nExecution complete. Saved output to:\n  {output_file}")
         return return_code
     else:
-        # Codex not in PATH: write prompt context to output file and notify user
+        # Codex not in PATH or --compile-only: write prompt context to output file and notify user
         with open(output_file, "w", encoding="utf-8") as out_f:
             out_f.write(assembled_prompt)
 
+        reason = (
+            "Compile-only mode enabled."
+            if args.compile_only
+            else "Notice: 'codex' CLI was not found in PATH."
+        )
         print(
-            f"Notice: 'codex' CLI was not found in PATH.\n"
+            f"{reason}\n"
             f"Successfully compiled execution context and prompt instructions to:\n"
             f"  {output_file}\n"
             "This prompt can be piped directly into any MCP-enabled assistant or execution runner."
@@ -461,7 +649,13 @@ Examples:
     parser.add_argument("--team-map", help="Path to custom team-map YAML file")
     parser.add_argument("--workdir", help="Working directory context")
     parser.add_argument("--model", help="AI model override")
+    parser.add_argument(
+        "--compile-only",
+        action="store_true",
+        help="Compile prompt to output file without invoking codex CLI",
+    )
 
+    load_dotenv_file(os.path.join(ROOT_DIR, ".env"))
     args = parser.parse_args()
     raw_mode = (args.explicit_mode or args.mode).strip().lower()
 
